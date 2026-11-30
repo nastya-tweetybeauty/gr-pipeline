@@ -404,6 +404,89 @@ a.gr-keepa:hover { background: var(--mint-lo); }
 """
 st.markdown(STYLE, unsafe_allow_html=True)
 
+# «Chelsea» variant (Nastya 2026-11-30): black-box cinema — pure black canvas, koi as a full-bleed hero band at the top,
+# no cards (hairline rows), pill controls, one warm bone-white accent. Default; ?theme=classic shows the previous look.
+CHELSEA = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap');
+:root{ --ink:#000; --text:#F4EFE9; --mist:#D9D4CE; --mist-2:#8E8A85; --mint:#F4EFE9; --mint-lo:rgba(244,239,233,.08);
+  --mint-mid:rgba(244,239,233,.38); --line:rgba(244,239,233,.12); --line-hi:rgba(244,239,233,.24); --good:#9DBF95; --red:#E2877C;
+  --sans:'Inter','Helvetica Neue',Helvetica,Arial,sans-serif; --mono:'Inter','Helvetica Neue',Arial,sans-serif; }
+.stApp{
+  background:
+    linear-gradient(180deg, rgba(0,0,0,.10) 0%, rgba(0,0,0,.15) 28vh, rgba(0,0,0,.78) 46vh, #000 58vh, #000 100%) center top / 100% 160vh no-repeat,
+    url('app/static/koi.jpg') center top / 100% auto no-repeat,
+    #000 !important;
+  background-attachment: scroll !important;
+}
+.stApp::before{ display:none; }
+.block-container{ padding-top: 30vh !important; max-width: 1240px; }
+[data-testid="stSidebar"]{ background:#000 !important; backdrop-filter:none; border-right:1px solid var(--line); }
+
+/* type: one sans family, tight leading; serif kept only for page titles */
+.gr-kicker{ display:none; }
+.gr-title{ font-size: 3.4rem; line-height: 1; margin-bottom: 1rem; text-shadow: 0 2px 30px rgba(0,0,0,.7); }
+.gr-title .dot{ color: var(--text); }
+.gr-sub{ border-left:none; padding-left:0; font-size:.9rem; line-height:1.43; color: var(--mist); max-width: 62ch; }
+.gr-brandline,.gr-stat span,.gr-src,.gr-pill,.gr-note,.gr-date,[data-testid="stMetricLabel"] p,a.gr-keepa,
+.stButton > button, .stButton > button p{ font-family: var(--sans) !important; letter-spacing: .02em !important; }
+
+/* no cards: transparent rows separated by a hairline */
+[data-testid="stVerticalBlock"] > [data-testid="stVerticalBlockBorderWrapper"],
+[data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]{
+  background: transparent !important; backdrop-filter: none !important; box-shadow: none !important;
+  border: none !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important;
+  padding: 1.25rem 0 1.35rem !important; margin-bottom: 0 !important;
+}
+[data-testid="stVerticalBlock"] > [data-testid="stVerticalBlockBorderWrapper"]:hover,
+[data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]:hover{ border-bottom-color: var(--line-hi) !important; }
+.gr-pname{ font-size: 1.35rem; font-weight: 500; line-height: 1.15; letter-spacing: -.01em; }
+.gr-brandline{ text-transform: none; font-size: .78rem; color: var(--mist-2); }
+.gr-stats{ background: none; border: none; padding: .3rem 0 0; }
+.gr-stat{ border-right: none; margin-right: 1.6rem; padding-right: 0; }
+.gr-stat span{ text-transform: none; font-size: .72rem; color: var(--mist-2); }
+.gr-stat b{ font-size: 1.05rem; font-weight: 500; }
+.gr-stat b.mono{ font-family: var(--sans); font-size: .95rem; color: var(--mist); }
+.gr-note{ color: var(--mist-2); font-size: .8rem; }
+.gr-section{ border-top: 1px solid var(--line); }
+
+/* pills */
+.gr-pill{ border-radius: 9999px; border: 1px solid var(--mint-mid); color: var(--text); padding: .05rem .55rem; font-size: .7rem; }
+.gr-src{ border-radius: 9999px; border-color: var(--line-hi); padding: .05rem .6rem; font-size: .7rem; }
+.gr-src::before, .gr-src::after{ content: none !important; }
+a.gr-keepa{ border-radius: 9999px; text-transform: none; font-size: .75rem; padding: .3rem .8rem; border-color: var(--line-hi) !important; color: var(--text) !important; }
+.stButton > button, [data-testid="stPopover"] button{ border-radius: 9999px !important; text-transform: none !important;
+  font-weight: 700 !important; font-size: .8rem !important; background: transparent !important; border-color: var(--line-hi) !important; }
+.stButton > button p{ font-size: .8rem !important; }
+.stButton > button[kind="primary"], [data-testid="stBaseButton-primary"]{ background: var(--text) !important; color: #000 !important; border-color: var(--text) !important; }
+.stButton > button[kind="primary"] p{ color:#000 !important; }
+.stButton > button[kind="primary"]:hover{ background: #fff !important; color:#000 !important; }
+[data-baseweb="select"] > div, [data-baseweb="input"], .stTextInput input{ border-radius: 9999px !important; background:#0A0A0A !important; }
+[data-testid="stAlert"], [data-testid="stAlertContainer"]{ background: transparent !important; backdrop-filter:none; border:none !important;
+  border-top: 1px solid var(--line) !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; }
+
+/* sidebar: wordmark with a focal dot, sections as a credit list, the active one marked with the dot */
+.gr-brand{ font-family: var(--sans); font-weight: 700; letter-spacing: -.01em; text-transform: none; font-size: 1.35rem; }
+.gr-brand .mark{ font-size: 0; margin-right: .55rem; }
+.gr-brand .mark::before{ content:""; display:inline-block; width:11px; height:11px; border-radius:50%; background: var(--text); vertical-align: .12em; }
+.gr-date{ text-transform: none; letter-spacing: 0; font-size: .78rem; }
+.gr-date b{ color: var(--text); }
+[data-testid="stSidebar"] [role="radiogroup"] label{ border-left: none !important; background: none !important; box-shadow: none !important; padding: .35rem 0 .35rem 1.2rem; }
+[data-testid="stSidebar"] [role="radiogroup"] label p{ font-size: 1.15rem !important; line-height: 1.15; color: var(--mist-2) !important; letter-spacing: -.01em; }
+[data-testid="stSidebar"] [role="radiogroup"] label p::before{ content: none !important; }
+[data-testid="stSidebar"] [role="radiogroup"] label{ position: relative; }
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked)::before{ content:""; position:absolute; left:0; top:50%; width:8px; height:8px;
+  margin-top:-4px; border-radius:50%; background: var(--text); }
+[data-testid="stMetricValue"]{ font-family: var(--sans) !important; font-weight: 700; font-size: 2.6rem !important; letter-spacing: -.03em; }
+</style>
+"""
+try:
+    _theme = st.query_params.get("theme", "")
+except Exception:
+    _theme = ""
+if _theme != "classic":            # Chelsea is the default since 2026-11-30; ?theme=classic = previous HUD look
+    st.markdown(CHELSEA, unsafe_allow_html=True)
+
 
 SOURCE_LABEL = {"Keepa: new ASIN": "Keepa · new ASIN", "Reopened": "Reopened", "Supplier: new releases": "Supplier · new",
                 "Keepa: brand": "Keepa · brand watch", "Competitor: storefront": "Competitor storefront",
