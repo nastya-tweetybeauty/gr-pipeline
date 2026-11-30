@@ -680,6 +680,26 @@ def by_ean(rows):
 
 
 groups, dgroups, lgroups = by_ean(pending), by_ean(due), by_ean(to_list)
+
+# Listing Studio (Apps Script web app). ?gr=US:ean,ean|UK:ean → it loads exactly these products from GR Pipeline.
+LS_URL = json.load(open(os.path.join(HERE, "config.json"))).get("listing_studio_url", "")
+
+
+def ls_link(pairs):
+    """pairs: [(market, ean)] → Listing Studio URL that opens with these products (only Taken rows are loaded)."""
+    by = {}
+    for mk, ean in pairs:
+        if mk in ("US", "CA", "UK", "AU"):
+            by.setdefault(mk, []).append(ean)
+    spec = "|".join(f"{mk}:{','.join(v)}" for mk, v in by.items())
+    return f"{LS_URL}?gr={spec}" if LS_URL and spec else LS_URL
+
+
+def open_ls(pairs):
+    """Embed Listing Studio on page 07 with these products."""
+    st.session_state.ls_target = ls_link(pairs)
+    st.session_state.page_next = "studio"     # the radio widget owns «page»; switch it before it is drawn
+    st.rerun()
 decided_today = sum(1 for d in shown if d.get("Decided") == g.today() and d.get("By") == g.USER)
 
 # ───────────────────────── боковая панель: навигация ─────────────────────────
@@ -707,11 +727,14 @@ PAGES = {
     "tolist": ("To list", len(lgroups)),
     "backlog": ("Approved backlog", len(backlog)),
     "search": ("Search", ""),
+    **({"studio": ("Listing Studio", "")} if LS_URL else {}),
 }
 with st.sidebar:
     t = dt.date.today()
     st.markdown(f'<div class="gr-brand"><span class="mark">◎</span>GR pipeline</div>'
                 f'<div class="gr-date">Local date <b>{t:%d.%m.%y}</b><br>{t:%A}</div>', unsafe_allow_html=True)
+    if "page_next" in st.session_state:
+        st.session_state.page = st.session_state.pop("page_next")
     page = st.radio("Section", list(PAGES), key="page", label_visibility="collapsed",
                     format_func=lambda k: f"{PAGES[k][0]}  ·  {PAGES[k][1]}" if PAGES[k][1] != "" else PAGES[k][0])
     st.divider()
@@ -769,6 +792,19 @@ elif page == "tolist":
     if not lgroups:
         st.info("Nothing to list — every approved market is live.")
     q = search_box("tolist")
+    if LS_URL and lgroups:
+        taken = [(d["Market"], d["EAN"]) for v in lgroups.values() for d in v if (d.get("Listing status") or "") == "Taken"]
+        mks = [m for m in g.MARKETS if any(t[0] == m for t in taken)]
+        if mks:
+            st.markdown('<div class="gr-sub" style="margin:.4rem 0 .6rem">Create listings in Listing Studio — opens with the '
+                        'products already filled in. Downloading the file marks them “Listing created” here.</div>',
+                        unsafe_allow_html=True)
+            bc = st.columns(len(mks) + 1)
+            for col, m in zip(bc, mks):
+                pairs = [t for t in taken if t[0] == m]
+                if col.button(f"{m} · {len(pairs)}", key=f"ls_all_{m}", type="primary", use_container_width=True):
+                    open_ls(pairs)
+            bc[-1].link_button("New tab ↗", ls_link(taken), use_container_width=True)
     for ean, decs in [(e, v) for e, v in lgroups.items() if match_group(q, e, v)]:
         p = prod_by_ean.get(ean, {})
         with st.container(border=True):
@@ -792,6 +828,9 @@ elif page == "tolist":
                                          type="primary" if nxt == "Taken" else "secondary"):
                         set_listing_status(d, nxt)
                         refresh()
+                    if status == "Taken" and LS_URL and mk in ("US", "CA", "UK", "AU"):
+                        if st.button("Listing Studio →", key=f"ls_one_{d['_row']}", use_container_width=True):
+                            open_ls([(mk, ean)])
                     if status == "Listing created":
                         st.caption("Waiting for SellerSnap to show it live.")
 
@@ -846,6 +885,16 @@ elif page == "backlog":
     if len(rows) > limit and st.button(f"Show 30 more ({len(rows) - limit} left)"):
         st.session_state.bl_limit = limit + 30
         st.rerun()
+
+elif page == "studio":
+    import streamlit.components.v1 as components
+    target = st.session_state.get("ls_target") or LS_URL
+    page_title("Listing Studio", "Amazon upload files from the To list queue. Open from To list to load specific products; "
+                                 "downloading a file marks them “Listing created” in GR Pipeline.")
+    st.link_button("Open in a new tab ↗", target)
+    st.caption("If the frame below stays blank or asks to sign in, your browser is blocking Google sign-in inside "
+               "another site — use “Open in a new tab”.")
+    components.iframe(target, height=1400, scrolling=True)
 
 elif page == "search":
     page_title("Search", "Any product by EAN, ASIN, brand or name — whatever state its decisions are in.")
