@@ -622,7 +622,7 @@ PAGES = {
     "pending": ("Pending decisions", len(groups)),
     "recheck": ("Due for recheck", len(dgroups)),
     "tolist": ("To list", len(lgroups)),
-    "backlog": ("Approved backlog", sum(1 for d in backlog if (_num(d.get("Rank drops 30d")) or 0) > 0)),
+    "backlog": ("Approved backlog", len(backlog)),
     "search": ("Search", ""),
 }
 with st.sidebar:
@@ -717,7 +717,7 @@ elif page == "backlog":
                                    "(rank drops in 30 days, then BSR). Take moves it to To list; Drop closes it with a reason.")
     f1, f2, f3 = st.columns([1.2, 1.7, 3])
     mk_f = f1.selectbox("Market", ["All"] + g.MARKETS, key="bl_mk")
-    only_selling = f2.toggle("Only selling (drops ≥ 1)", value=True, key="bl_sell")
+    only_selling = f2.toggle("Only selling (drops ≥ 1)", value=False, key="bl_sell")
     only_roi = f2.toggle("Only ROI ≥ min", value=False, key="bl_roi")
     rows = [d for d in backlog if (mk_f == "All" or d["Market"] == mk_f)
             and (not only_selling or (_num(d.get("Rank drops 30d")) or 0) > 0)
@@ -727,7 +727,7 @@ elif page == "backlog":
     rows = [d for d in rows if match_product(q, d["EAN"], [d.get("ASIN", "")])]
     rows.sort(key=backlog_key)
     f3.markdown(f'<div class="gr-sub" style="margin:0">{len(rows)} of {len(backlog)} · hidden: {backlog_gated} with a brand '
-                f'now gated in the matrix · AU has no Keepa data yet</div>',
+                f'now gated in the matrix · AU prices via Apify (no rank drops; BSR instead)</div>',
                 unsafe_allow_html=True)
     limit = st.session_state.get("bl_limit", 30)
     for d in rows[:limit]:
@@ -750,7 +750,9 @@ elif page == "backlog":
                 + _stat("Best supplier", f"€{bo[0]:.2f} · {bo[1]}" if bo else "", "money")
                 + "</div>"
                 + ('<div class="gr-note">no listing on Amazon now</div>' if "no listing" in (d.get("Keepa checked") or "") else "")
-                + ('<div class="gr-note">Amazon sells this listing</div>' if "AMAZON SELLS" in (d.get("Keepa checked") or "") else ""),
+                + ('<div class="gr-note">Amazon sells this listing</div>' if "AMAZON SELLS" in (d.get("Keepa checked") or "") else "")
+                + "".join(f'<div class="gr-note">{_html.escape(m)}</div>'
+                          for m in _re.findall(r"backlog triage — review: ([^\n]+)", d.get("Comment") or "")[-1:]),
                 unsafe_allow_html=True)
             if c[1].button("Take", key=f"bl_t_{d['_row']}", type="primary", use_container_width=True):
                 set_listing_status(d, "Taken")
