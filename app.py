@@ -39,6 +39,8 @@ if _email and "@" in _email and not _email.startswith("test@"):
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEEPA_SOURCE = "Keepa: new ASIN"
 REOPEN_SOURCE = "Reopened"
+SUPPLIER_SOURCE = "Supplier: new releases"   # novedades-scout (~/ub-automations), weekly
+MIN_ROI = {"US": 17, "CA": 20, "UK": 15}       # = engine/core.py ROI_THRESHOLDS
 REASONS = g.reason_triggers()
 REASON_LIST = ["Approved", "Approved: by request"] + sorted(r for r in REASONS if not r.startswith("Approved"))
 CUR = {"US": "$", "CA": "C$", "UK": "£", "AU": "A$"}
@@ -171,6 +173,14 @@ def triage(row, decision):
                     "Comment": f"{g.today()}: from Inbox ({row['Source']}, signal {mk})"})
     if new:
         g.append_rows("Decisions", D["head"], new)
+    if row["Source"] == SUPPLIER_SOURCE and ean:
+        offers = [o for o in supplier_offers(row) if o["price"]]
+        have = {(o["EAN"], o["Supplier"]) for o in O["rows"]}
+        recs = [{"EAN": ean, "Supplier": o["supplier"], "Price, € excl VAT": f"{o['price'] / 1.21:.2f}", "Price date": g.today(),
+                 "Can buy": allowed_sup.get(o["supplier"], "yes"), "Source": f"novedades · site price {o['price']:.2f}€ incl VAT"}
+                for o in offers if (ean, o["supplier"]) not in have]
+        if recs:
+            g.append_rows("Offers", O["head"], recs)
 
 
 def decide(d, decision, reason):
@@ -187,7 +197,7 @@ def add_offer(ean, supplier, price):
 
 
 # ───────────────────────── экран ─────────────────────────
-pending_inbox = [r for r in I["rows"] if r.get("ASIN") and not r.get("Triage")]
+pending_inbox = [r for r in I["rows"] if not r.get("Triage") and (r.get("ASIN") or r.get("Source") == SUPPLIER_SOURCE)]
 shown = [d for d in D["rows"] if d.get("Show") == "yes"]
 pending = [d for d in shown if not d.get("Decision")]
 due = [d for d in shown if d.get("Decision") == "recheck" and d.get("Recheck on") and d["Recheck on"] <= g.today()]
@@ -373,6 +383,9 @@ h4 { font-family: var(--mono) !important; font-weight: 500 !important; letter-sp
 a.gr-keepa { align-self: center; margin-left: auto; font-family: var(--mono); font-size: .66rem; letter-spacing: .12em; text-transform: uppercase;
   border: 1px solid var(--mint-mid) !important; padding: .32rem .6rem; color: var(--mint) !important; text-decoration: none !important; }
 a.gr-keepa:hover { background: var(--mint-lo); }
+.gr-suplinks { font-size: .8rem; margin: .1rem 0 0; color: var(--mist-2); }
+.gr-section { text-shadow: 0 1px 10px rgba(0,0,0,.8); margin: 2.2rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--mist-2); font-size: .85rem; max-width: 72ch; }
+.gr-section span { display: block; font-family: var(--display); font-size: 1.7rem; font-weight: 500; color: var(--text); margin-bottom: .3rem; }
 .gr-mini { padding: .45rem .55rem .5rem; gap: .35rem 0; }
 .gr-mini .gr-stat { padding-right: .5rem; margin-right: .5rem; }
 .gr-mini .gr-stat b { font-size: .88rem; }
@@ -430,6 +443,58 @@ def inbox_card_html(r):
             + (_stat("Sold / mo", sig["sold"]) if sig["sold"] else "")
             + f'{_stat("EAN", r.get("EAN"), "mono")}{_stat("ASIN", r.get("ASIN"), "mono")}</div>'
             + note)
+
+
+def supplier_offers(r):
+    """Source detail «Supplier · 89.00€ · url | Supplier 2 · …» → [{supplier, price, url}]."""
+    out = []
+    for part in (r.get("Source detail") or "").split(" | "):
+        bits = [b.strip() for b in part.split(" · ")]
+        if len(bits) >= 3:
+            m = _re.search(r"(\d+(?:[.,]\d+)?)", bits[1])
+            out.append({"supplier": bits[0], "price": float(m.group(1).replace(",", ".")) if m else None, "url": bits[2]})
+    return out
+
+
+def supplier_card_html(r):
+    """Inbox card for a supplier novelty: ROI by market from the scout + supplier price, links to the supplier page."""
+    roi = dict(_re.findall(r"ROI (US|CA|UK) (-?\d+%|n/a)", r.get("Signal", "")))
+    blocked = (_re.search(r"brand not allowed: ([A-Z/]+)", r.get("Auto check", "")) or [None, ""])[1].split("/")
+    stats = ""
+    for mk in (("US", "CA", "UK") if r.get("ASIN") else ()):   # no listing → no Buy Box → no ROI
+        v = roi.get(mk, "n/a")
+        if mk in blocked:
+            stats += _stat(f"ROI {mk}", "gated", "none")
+        elif v == "n/a":
+            stats += _stat(f"ROI {mk}", "")
+        else:
+            stats += _stat(f"ROI {mk}", v, "good" if int(v[:-1]) >= MIN_ROI[mk] else "bad")
+    offers = supplier_offers(r)
+    best = min((o for o in offers if o["price"]), key=lambda o: o["price"], default=None)
+    stats += _stat("Site price", f"€{best['price']:.2f}" if best else "", "money")
+    stats += _stat("EAN", r.get("EAN"), "mono") + (_stat("ASIN", r.get("ASIN"), "mono") if r.get("ASIN") else "")
+    if r.get("ASIN"):
+        mk = r.get("Signal market") or "US"
+        link = (f"https://keepa.com/#!product/{g.KEEPA_DOMAIN[mk]}-{r['ASIN']}" if mk in g.KEEPA_DOMAIN
+                else f"https://www.amazon.{g.AMAZON_TLD.get(mk, 'com')}/dp/{r['ASIN']}")
+        btn = f'<a class="gr-keepa" href="{link}" target="_blank">Keepa ↗</a>'
+    else:
+        qs = _html.escape(r.get("EAN") or f'{r.get("Brand", "")} {r.get("Product", "")}').replace(" ", "+")
+        btn = f'<a class="gr-keepa" href="https://www.amazon.com/s?k={qs}" target="_blank">Find on Amazon ↗</a>'
+    seen = {}
+    for o in sorted(offers, key=lambda o: o["price"] or 1e9):   # one link per supplier, its cheapest page
+        seen.setdefault(o["supplier"], o)
+    sup = " · ".join(f'<a href="{_html.escape(o["url"])}" target="_blank">{_html.escape(o["supplier"])} ↗</a>' for o in seen.values())
+    pill = f'<span class="gr-pill">{_html.escape(r["Signal market"])}</span>' if r.get("ASIN") and r.get("Signal market") else ""
+    notes = [x for x in (r.get("Auto check") or "").split("; ") if x]
+    if not r.get("EAN"):
+        notes.append("no EAN on the supplier page — Research needs an EAN; add it in the sheet or skip")
+    return (f'<div class="gr-top"><span class="gr-brandline">{_html.escape(r.get("Brand", ""))}</span>{pill}'
+            f'<span class="gr-src">Supplier · new</span>{btn}</div>'
+            f'<div class="gr-pname">{_html.escape(r["Product"])}</div>'
+            f'<div class="gr-stats">{stats}</div>'
+            f'<div class="gr-suplinks">{sup}</div>'
+            + "".join(f'<div class="gr-note">{_html.escape(n)}</div>' for n in notes))
 
 
 def page_title(text, sub=""):
@@ -586,11 +651,17 @@ if page == "inbox":
     if not pending_inbox:
         st.info("Inbox is clear.")
     q = search_box("inbox")
-    for r in [r for r in pending_inbox if match_product(q, r["EAN"], [r.get("ASIN", ""), r.get("Brand", ""), r.get("Product", "")])]:
+    hits = [r for r in pending_inbox if match_product(q, r["EAN"], [r.get("ASIN", ""), r.get("Brand", ""), r.get("Product", "")])]
+    on_amz, off_amz = [r for r in hits if r.get("ASIN")], [r for r in hits if not r.get("ASIN")]
+    for i, r in enumerate(on_amz + off_amz):
+        if r is (off_amz[0] if off_amz else None):
+            st.markdown(f'<div class="gr-section"><span>Not on Amazon yet · {len(off_amz)}</span>'
+                        'Supplier novelties with no Amazon listing found. Candidates to create a listing for — '
+                        'ROI is not known until there is a Buy Box.</div>', unsafe_allow_html=True)
         with st.container(border=True):
             c = st.columns([7.2, 1.35, 1], vertical_alignment="center")
-            c[0].markdown(inbox_card_html(r), unsafe_allow_html=True)
-            if c[1].button("Research", key=f"in_r_{r['_row']}", type="primary", use_container_width=True):
+            c[0].markdown(supplier_card_html(r) if r["Source"] == SUPPLIER_SOURCE else inbox_card_html(r), unsafe_allow_html=True)
+            if c[1].button("Research", key=f"in_r_{r['_row']}", type="primary", use_container_width=True, disabled=not r.get("EAN")):
                 triage(r, "research")
                 with st.spinner("Pulling Keepa figures and ROI…"):
                     enrich_ean(r["EAN"])
