@@ -556,19 +556,20 @@ def supplier_card_html(r):
     best = min((o for o in offers if o["price"]), key=lambda o: o["price"], default=None)
     stats += _stat("Site price", f"€{best['price']:.2f}" if best else "", "money")
     stats += _stat("EAN", r.get("EAN"), "mono") + (_stat("ASIN", r.get("ASIN"), "mono") if r.get("ASIN") else "")
-    if r.get("ASIN"):
-        mk = r.get("Signal market") or "US"
-        link = (f"https://keepa.com/#!product/{g.KEEPA_DOMAIN[mk]}-{r['ASIN']}" if mk in g.KEEPA_DOMAIN
-                else f"https://www.amazon.{g.AMAZON_TLD.get(mk, 'com')}/dp/{r['ASIN']}")
-        btn = f'<a class="gr-keepa" href="{link}" target="_blank">Keepa ↗</a>'
+    mk = r.get("Signal market") or "US"
+    tld = g.AMAZON_TLD.get(mk, "com")
+    qs = _html.escape(r.get("EAN") or f'{r.get("Brand", "")} {r.get("Product", "")}').replace(" ", "+")
+    if r.get("ASIN") and mk in g.KEEPA_DOMAIN:     # ASIN is from the card's market (checked 2026-12-01)
+        btn = f'<a class="gr-keepa" href="https://keepa.com/#!product/{g.KEEPA_DOMAIN[mk]}-{r["ASIN"]}" target="_blank">Keepa ↗</a>'
+    elif r.get("ASIN"):                             # AU: ASIN came from US/UK/CA — search Amazon AU by EAN instead
+        btn = f'<a class="gr-keepa" href="https://www.amazon.{tld}/s?k={qs}" target="_blank">Amazon {mk} ↗</a>'
     else:
-        qs = _html.escape(r.get("EAN") or f'{r.get("Brand", "")} {r.get("Product", "")}').replace(" ", "+")
-        btn = f'<a class="gr-keepa" href="https://www.amazon.com/s?k={qs}" target="_blank">Find on Amazon ↗</a>'
+        btn = f'<a class="gr-keepa" href="https://www.amazon.{tld}/s?k={qs}" target="_blank">Find on Amazon {mk} ↗</a>'
     seen = {}
     for o in sorted(offers, key=lambda o: o["price"] or 1e9):   # one link per supplier, its cheapest page
         seen.setdefault(o["supplier"], o)
     sup = " · ".join(f'<a href="{_html.escape(o["url"])}" target="_blank">{_html.escape(o["supplier"])} ↗</a>' for o in seen.values())
-    pill = f'<span class="gr-pill">{_html.escape(r["Signal market"])}</span>' if r.get("ASIN") and r.get("Signal market") else ""
+    pill = f'<span class="gr-pill">{_html.escape(r["Signal market"])}</span>' if r.get("Signal market") else ""
     notes = [x for x in (r.get("Auto check") or "").split("; ") if x]
     if not r.get("EAN"):
         notes.append("no EAN on the supplier page — Research needs an EAN; add it in the sheet or skip")
