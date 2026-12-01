@@ -205,14 +205,18 @@ due = [d for d in shown if d.get("Decision") == "recheck" and d.get("Recheck on"
 # После «yes»: статус листинга. Live определяется сам — EAN живой на маркете в каталоге SellerSnap (вкладка Catalog).
 LIST_STATUSES = ["Approved", "Taken", "Listing created"]
 live_now = {(r["EAN"], r["Market"]) for r in data.get("Catalog", {"rows": []})["rows"] if r.get("State") in ("Active", "Out of Stock")}
+RESTOCK_STATUSES = ("In catalog", "Ordered")   # our SKU already exists on Amazon (inactive, no stock) → buy, don't list
 to_list = [d for d in shown if d.get("Decision") == "yes" and (d["EAN"], d["Market"]) not in live_now
+           and d.get("Listing status") not in RESTOCK_STATUSES
            and (d.get("Decided") not in ("", "before migration") or d.get("Listing status") in ("Taken", "Listing created"))]
+restock = [d for d in shown if d.get("Decision") == "yes" and (d["EAN"], d["Market"]) not in live_now
+           and d.get("Listing status") in RESTOCK_STATUSES]
 def brand_closed(ean, mk):
     st_ = brand_status(prod_by_ean.get(ean, {}).get("Brand", ""), mk)
     return ("gated" in st_ and not st_.startswith(("ok", "ungated"))) or st_ in ("ba - need approve to sell", "gs 1 issue")
 
 
-backlog_all = [d for d in shown if g.is_backlog(d, live_now) and d.get("Listing status") not in ("Taken", "Listing created")]
+backlog_all = [d for d in shown if g.is_backlog(d, live_now) and d.get("Listing status") not in ("Taken", "Listing created", *RESTOCK_STATUSES)]
 backlog = [d for d in backlog_all if not brand_closed(d["EAN"], d["Market"])]
 backlog_gated = len(backlog_all) - len(backlog)
 
@@ -726,6 +730,7 @@ PAGES = {
     "pending": ("Pending decisions", len(groups)),
     "recheck": ("Due for recheck", len(dgroups)),
     "tolist": ("To list", len(lgroups)),
+    "restock": ("Restock", sum(1 for d in restock if d.get("Listing status") == "In catalog")),
     "backlog": ("Approved backlog", len(backlog)),
     "search": ("Search", ""),
     **({"studio": ("Listing Studio", "")} if LS_URL else {}),
@@ -834,6 +839,54 @@ elif page == "tolist":
                             open_ls([(mk, ean)])
                     if status == "Listing created":
                         st.caption("Waiting for SellerSnap to show it live.")
+
+elif page == "restock":
+    page_title("Restock", "Approved and already in our Amazon catalog — the listing exists but is inactive because there is no "
+                          "stock. These need buying, not a new listing. Ordered keeps it here until it is live in SellerSnap.")
+    f1, f2, f3 = st.columns([1.2, 1.4, 3.4])
+    mk_f = f1.selectbox("Market", ["All"] + g.MARKETS, key="rs_mk")
+    show_ordered = f2.toggle("Show ordered", value=False, key="rs_ord")
+    rows = [d for d in restock if (mk_f == "All" or d["Market"] == mk_f) and (show_ordered or d.get("Listing status") == "In catalog")]
+    q = search_box("restock")
+    rows = [d for d in rows if match_product(q, d["EAN"], [d.get("ASIN", "")])]
+    rows.sort(key=lambda d: (-(_num(d.get("Rank drops 30d")) or 0), _num(d.get("BSR")) or 1e9))
+    import csv as _csv, io as _io
+    buf = _io.StringIO(); w = _csv.writer(buf)
+    w.writerow(["Market", "EAN", "ASIN", "SKU", "Brand", "Product", "Buy Box", "Rank drops 30d", "ROI", "Max Buy Price (EUR excl VAT)", "Best supplier", "Best price (EUR excl VAT)"])
+    SKU_PREFIX = {"US": "BW1_", "CA": "A1CA", "UK": "A1UK", "AU": "A1AU"}
+    for d in rows:
+        p, bo = prod_by_ean.get(d["EAN"], {}), best_offer(d["EAN"])
+        w.writerow([d["Market"], d["EAN"], d.get("ASIN", ""), SKU_PREFIX.get(d["Market"], "") + d["EAN"], p.get("Brand", ""), p.get("Product", ""),
+                    d.get("Buy Box", ""), d.get("Rank drops 30d", ""), d.get("ROI", ""), d.get("Max Buy Price", ""),
+                    bo[1] if bo else "", f"{bo[0]:.2f}" if bo else ""])
+    f3.download_button(f"Download list for purchasing · {len(rows)}", buf.getvalue(), file_name=f"restock_{g.today()}.csv",
+                       mime="text/csv", use_container_width=True)
+    for d in rows:
+        p, mk, ean = prod_by_ean.get(d["EAN"], {}), d["Market"], d["EAN"]
+        bo = best_offer(ean)
+        link = (f"https://keepa.com/#!product/{g.KEEPA_DOMAIN[mk]}-{d['ASIN']}" if d.get("ASIN") and mk in g.KEEPA_DOMAIN
+                else (f"https://www.amazon.{g.AMAZON_TLD[mk]}/dp/{d['ASIN']}" if d.get("ASIN") else ""))
+        roi, thr = _num(d.get("ROI")), _num(d.get("Min ROI"))
+        with st.container(border=True):
+            c = st.columns([7.2, 1.35, 1], vertical_alignment="center")
+            c[0].markdown(
+                f'<div class="gr-top"><span class="gr-brandline">{_html.escape(p.get("Brand", ""))}</span>'
+                f'<span class="gr-pill">{mk}</span><span class="gr-src">{_html.escape(d.get("Listing status", ""))}</span>'
+                + (f'<a class="gr-keepa" href="{link}" target="_blank">{"Keepa" if mk in g.KEEPA_DOMAIN else "Amazon"} ↗</a>' if link else "")
+                + f'</div><div class="gr-pname">{_html.escape(p.get("Product", ean))}</div>'
+                f'<div class="gr-stats">{_stat("BSR", d.get("BSR"))}{_stat("Buy Box", d.get("Buy Box"), "money")}'
+                f'{_stat("Drops 30d", d.get("Rank drops 30d"))}'
+                + _stat("ROI", d.get("ROI"), "good" if (roi is not None and thr is not None and roi >= thr) else "bad")
+                + _stat("Max buy", d.get("Max Buy Price"))
+                + _stat("Best supplier", f"€{bo[0]:.2f} · {bo[1]}" if bo else "", "money")
+                + _stat("EAN", ean, "mono") + "</div>",
+                unsafe_allow_html=True)
+            if d.get("Listing status") == "In catalog" and c[1].button("Ordered", key=f"rs_o_{d['_row']}", type="primary", use_container_width=True):
+                set_listing_status(d, "Ordered")
+                refresh()
+            if c[2].button("Drop", key=f"rs_d_{d['_row']}", use_container_width=True):
+                drop_backlog(d)
+                refresh()
 
 elif page == "backlog":
     page_title("Approved backlog", "Approved before the migration but not live in SellerSnap. Sorted by demand "
