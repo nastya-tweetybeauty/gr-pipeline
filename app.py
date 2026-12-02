@@ -890,10 +890,15 @@ elif page == "tolist":
 elif page == "restock":
     page_title("Restock", "Approved and already in our Amazon catalog — the listing exists but is inactive because there is no "
                           "stock. These need buying, not a new listing. Ordered keeps it here until it is live in SellerSnap.")
-    f1, f2, f3 = st.columns([1.2, 1.4, 3.4])
+    def rs_review(d):
+        notes = _re.findall(r"restock review: ([^\n]+)", d.get("Comment") or "")
+        return notes[-1] if notes else ""
+    f1, f2, f3, f4 = st.columns([1.1, 1.3, 1.2, 2.4])
     mk_f = f1.selectbox("Market", ["All"] + g.MARKETS, key="rs_mk")
-    show_ordered = f2.toggle("Show ordered", value=False, key="rs_ord")
-    rows = [d for d in restock if (mk_f == "All" or d["Market"] == mk_f) and (show_ordered or d.get("Listing status") == "In catalog")]
+    grp = f2.selectbox("Show", ["Buy", "Check first", "All"], key="rs_grp")
+    show_ordered = f3.toggle("Show ordered", value=False, key="rs_ord")
+    rows = [d for d in restock if (mk_f == "All" or d["Market"] == mk_f) and (show_ordered or d.get("Listing status") == "In catalog")
+            and (grp == "All" or (grp == "Buy") == (not rs_review(d)))]
     q = search_box("restock")
     rows = [d for d in rows if match_product(q, d["EAN"], [d.get("ASIN", "")])]
     rows.sort(key=lambda d: (-(_num(d.get("Rank drops 30d")) or 0), _num(d.get("BSR")) or 1e9))
@@ -906,7 +911,7 @@ elif page == "restock":
         w.writerow([d["Market"], d["EAN"], d.get("ASIN", ""), SKU_PREFIX.get(d["Market"], "") + d["EAN"], p.get("Brand", ""), p.get("Product", ""),
                     d.get("Buy Box", ""), d.get("Rank drops 30d", ""), d.get("ROI", ""), d.get("Max Buy Price", ""),
                     bo[1] if bo else "", f"{bo[0]:.2f}" if bo else ""])
-    f3.download_button(f"Download list for purchasing · {len(rows)}", buf.getvalue(), file_name=f"restock_{g.today()}.csv",
+    f4.download_button(f"Download list for purchasing · {len(rows)}", buf.getvalue(), file_name=f"restock_{g.today()}.csv",
                        mime="text/csv", use_container_width=True)
     for d in rows:
         p, mk, ean = prod_by_ean.get(d["EAN"], {}), d["Market"], d["EAN"]
@@ -928,7 +933,11 @@ elif page == "restock":
                 + _stat("Best supplier", f"€{bo[0]:.2f} · {bo[1]}" if bo else "", "money")
                 + _stat("EAN", ean, "mono") + "</div>"
                 + (f'<div class="gr-note">blocked on AMZ US: {_html.escape(BLOCKED_US[ean])} — don\'t buy for US</div>'
-                   if mk == "US" and ean in BLOCKED_US else ""),
+                   if mk == "US" and ean in BLOCKED_US else "")
+                + (f'<div class="gr-note">check first: {_html.escape(rs_review(d))}</div>' if rs_review(d) else "")
+                + ('<div class="gr-note">ROI at the 90-day average price — no Buy Box right now</div>' if "90-day" in (d.get("ROI calc") or "") else "")
+                + ('<div class="gr-note">no other sellers on the listing — our stock would hold the Buy Box</div>'
+                   if "no other sellers" in (d.get("Comment") or "") else ""),
                 unsafe_allow_html=True)
             if d.get("Listing status") == "In catalog" and c[1].button("Ordered", key=f"rs_o_{d['_row']}", type="primary", use_container_width=True):
                 set_listing_status(d, "Ordered")
