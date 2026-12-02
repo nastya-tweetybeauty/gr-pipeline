@@ -1002,18 +1002,18 @@ elif page == "studio":
 elif page == "photos":
     rows_all = load_photos()
     checked = max((r.get("Checked", "") for r in rows_all), default="")
-    page_title("Photos", f"Top 20 listings by profit (last 30 days, SellerSnap) per market — does the listing show the bottle on "
-                         f"its own and a lifestyle shot? Fix = 1–2 photos or the bottle only next to its box · Improve = bottle "
-                         f"is there, no lifestyle. Checked {checked or '—'}.")
+    page_title("Photos", f"Top 20 listings by profit (last 30 days, SellerSnap) per market, checked against our base set: "
+                         f"box + bottle · bottle on its own · box from different angles. Fix = 1–2 photos or the bottle never "
+                         f"on its own. Checked {checked or '—'}.")
     f1, f2, f3 = st.columns([1.2, 2.2, 2.6])
     mk_f = f1.selectbox("Market", ["All"] + g.MARKETS, key="ph_mk")
-    vf = f2.multiselect("Verdict", ["Fix", "Improve", "OK"], default=["Fix", "Improve"], key="ph_v")
+    vf = f2.multiselect("Verdict", ["Fix", "OK"], default=["Fix"], key="ph_v")
     only_up = f3.toggle("Only with upgraded photos in Drive", value=False, key="ph_up")
     rows = [r for r in rows_all if (mk_f == "All" or r["Market"] == mk_f) and r.get("Verdict") in vf
             and (not only_up or r.get("Upgraded photos"))]
-    rows.sort(key=lambda r: ({"Fix": 0, "Improve": 1, "OK": 2}.get(r.get("Verdict"), 3), -(_num(r.get("Profit 30d")) or 0)))
-    cnt = {v: sum(1 for r in rows_all if r.get("Verdict") == v and (mk_f == "All" or r["Market"] == mk_f)) for v in ("Fix", "Improve", "OK")}
-    st.markdown(f'<div class="gr-sub" style="margin:.2rem 0 .4rem">Fix {cnt["Fix"]} · Improve {cnt["Improve"]} · OK {cnt["OK"]} — '
+    rows.sort(key=lambda r: ({"Fix": 0, "OK": 1}.get(r.get("Verdict"), 2), -(_num(r.get("Profit 30d")) or 0)))
+    cnt = {v: sum(1 for r in rows_all if r.get("Verdict") == v and (mk_f == "All" or r["Market"] == mk_f)) for v in ("Fix", "OK")}
+    st.markdown(f'<div class="gr-sub" style="margin:.2rem 0 .4rem">Fix {cnt["Fix"]} · OK {cnt["OK"]} — '
                 'listings with “in Drive” already have Nastya\'s upgraded photos waiting in the Upgraded photos folder.</div>',
                 unsafe_allow_html=True)
     for r in rows:
@@ -1030,7 +1030,6 @@ elif page == "photos":
                 f'<div class="gr-stats">{_stat("Profit 30d", r.get("Profit 30d"), "money")}{_stat("Units", r.get("Units 30d"))}'
                 f'{_stat("Photos", r.get("Photos"))}'
                 + _stat("Bottle alone", r.get("Bottle alone"), "good" if r.get("Bottle alone") == "yes" else "bad")
-                + _stat("Lifestyle", r.get("Lifestyle"), "good" if r.get("Lifestyle") == "yes" else "bad")
                 + _stat("Upgraded photos", r.get("Upgraded photos"), "good")
                 + _stat("ASIN", r.get("ASIN"), "mono") + "</div>"
                 + f'<div style="margin-top:.6rem">{thumbs}</div>'
