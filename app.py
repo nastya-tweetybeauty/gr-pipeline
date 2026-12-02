@@ -888,8 +888,9 @@ elif page == "tolist":
                         st.caption("Waiting for SellerSnap to show it live.")
 
 elif page == "restock":
-    page_title("Restock", "Approved and already in our Amazon catalog — the listing exists but is inactive because there is no "
-                          "stock. These need buying, not a new listing. Ordered keeps it here until it is live in SellerSnap.")
+    page_title("Restock", "Inactive / archived listings: our SKU exists in Seller Central, but with no stock for a long time it has "
+                          "dropped out of SellerSnap, so the purchase plan never sees it. Buy = worth restocking now; Check first = "
+                          "look at the listing. Ordered keeps it here until it is live in SellerSnap again.")
     def rs_review(d):
         notes = _re.findall(r"restock review: ([^\n]+)", d.get("Comment") or "")
         return notes[-1] if notes else ""
