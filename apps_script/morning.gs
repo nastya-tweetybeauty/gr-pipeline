@@ -68,6 +68,11 @@ const INBOX_HEADER = ['Date', 'Source', 'Source detail', 'EAN', 'ASIN', 'Brand',
   'Signal', 'Auto check', 'Triage', 'Comment'];
 const OZ_ML = 29.5735;
 const UNGATED = 'Brand ungated';
+// Old GR table: listings we created / added to catalog there (incl. «Load from old GR table» in Listing Studio)
+// are not in GR Pipeline Products and may not be in SellerSnap yet (inactive, no stock) → treat as ours.
+const OLD_GR = { id: '1qGW-VaUwKce7-DTH6XD9L1CYciUjI8nNmQ25sgWemyI',
+                 tabs: { US: 'AMZ US', CA: 'AMZ Canada', UK: 'AMZ UK', AU: 'AMZ AU' },
+                 ours: /^(created|existed listing|added to catalog|taken|listing created)/i };
 const BEAUTY_ROOT = { US: '3760911', CA: '6205124011', UK: '117332031' };   // Keepa root category «Beauty»
 const UNGATED_MAX_PER_BRAND = 300;
 
@@ -220,6 +225,7 @@ function runKeepa_() {
     .filter(d => REOPEN_REASONS.indexOf(d.Reason) >= 0 && d.Decision !== 'yes')
     .map(d => String(d.EAN) + '|' + d.Market));
   const inInbox = new Set(inbox.rows.map(r => r.ASIN + '|' + r['Signal market']));
+  const oldOurs = oldGrOurs_();
 
   const key = PropertiesService.getScriptProperties().getProperty('KEEPA_API_KEY');
   if (!key) throw new Error('Script property KEEPA_API_KEY is not set');
@@ -251,6 +257,9 @@ function runKeepa_() {
       if (cat.blocked.has(normBrand_(brand) + '|' + mk)) return skip('brand not sold in ' + mk + ' (catalog: Deactivated only)');
       if ((cat.liveAsin[asin] && cat.liveAsin[asin].has(mk)) || eans.some(e => cat.live[e] && cat.live[e].has(mk))) {
         return skip('already selling on this market (same EAN/ASIN)');
+      }
+      if (oldOurs.asin.has(asin + '|' + mk) || eans.some(e => oldOurs.ean.has(e + '|' + mk))) {
+        return skip('our listing (old GR table: created / in catalog)');
       }
       const same = cat.sameProduct(brand, title, eans);
       if (same && cat.live[same] && cat.live[same].has(mk)) return skip('same product already selling on market (other EAN)');
@@ -337,6 +346,29 @@ function keepa_(path, params, key) {
 }
 
 
+function oldGrOurs_() {
+  const out = { ean: new Set(), asin: new Set() };
+  try {
+    const book = SpreadsheetApp.openById(OLD_GR.id);
+    Object.keys(OLD_GR.tabs).forEach(mk => {
+      const sh = book.getSheetByName(OLD_GR.tabs[mk]);
+      if (!sh) return;
+      const v = sh.getDataRange().getDisplayValues();
+      const h = v.slice(0, 6).findIndex(r => r.some(c => /new listing created status/i.test(c)));
+      if (h < 0) return;
+      const H = v[h], ie = H.findIndex(c => /^\s*ean\s*$/i.test(c)), is = H.findIndex(c => /new listing created status/i.test(c)),
+        ia = H.findIndex(c => /^\s*asin\s*$/i.test(c));
+      v.slice(h + 1).forEach(r => {
+        if (!OLD_GR.ours.test(String(r[is] || '').trim())) return;
+        const e = normEan_(r[ie]);
+        if (e) out.ean.add(e + '|' + mk);
+        if (ia >= 0 && r[ia]) out.asin.add(String(r[ia]).trim() + '|' + mk);
+      });
+    });
+  } catch (e) { Logger.log('old GR table not readable: ' + e); }
+  return out;
+}
+
 // ───────────────────────── brand ungated ─────────────────────────
 function runUngated_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -398,6 +430,7 @@ function runUngated_() {
   prods.rows.forEach(p => { if (p.ASIN) knownAsins.add(String(p.ASIN)); if (p['ASIN 2']) knownAsins.add(String(p['ASIN 2'])); });
   decs.rows.forEach(d => { if (d.ASIN) knownAsins.add(String(d.ASIN)); });
   const inInbox = new Set(inbox.rows.map(r => r.ASIN + '|' + r['Signal market']));
+  const oldOurs = oldGrOurs_();
   const added = [];
   newly.forEach(k => {
     const [b, mk] = k.split('|');
@@ -417,6 +450,7 @@ function runUngated_() {
       const eans = (p.eanList || []).map(normEan_).filter(Boolean), ean = eans[0] || '';
       if (inInbox.has(asin + '|' + mk) || knownAsins.has(asin) || eans.some(e => knownEans.has(e))) return;
       if (isMini_(title)) return;
+      if (oldOurs.asin.has(asin + '|' + mk) || eans.some(e => oldOurs.ean.has(e + '|' + mk))) return;
       if ((cat.liveAsin[asin] && cat.liveAsin[asin].has(mk)) || eans.some(e => cat.live[e] && cat.live[e].has(mk))) return;
       const same = cat.sameProduct(brand, title, eans);
       if (same && cat.live[same] && cat.live[same].has(mk)) return;

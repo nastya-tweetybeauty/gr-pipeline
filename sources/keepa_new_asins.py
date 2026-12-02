@@ -147,6 +147,38 @@ class Catalog:
 SELLING_TAB = "brand selling approval"       # главная: можем ли продавать («Hard Gated» = нет)
 
 
+OLD_GR_ID = "1qGW-VaUwKce7-DTH6XD9L1CYciUjI8nNmQ25sgWemyI"
+OLD_GR_TABS = {"US": "AMZ US", "CA": "AMZ Canada", "UK": "AMZ UK", "AU": "AMZ AU"}
+OLD_GR_OURS = re.compile(r"^(created|existed listing|added to catalog|taken|listing created)", re.I)
+
+
+def load_old_gr_ours(svc):
+    """(EAN|ASIN, market) of listings we created / added to catalog in the old GR table — they may be missing from
+    Products and from SellerSnap (inactive, no stock), so a «new» Keepa ASIN can be our own listing."""
+    eans, asins = set(), set()
+    for mk, tab in OLD_GR_TABS.items():
+        try:
+            v = svc.spreadsheets().values().get(spreadsheetId=OLD_GR_ID, range=f"'{tab}'!A1:AZ5000").execute().get("values", [])
+        except Exception:
+            continue
+        h = next((i for i, r in enumerate(v[:6]) if any(re.search("new listing created status", str(c), re.I) for c in r)), None)
+        if h is None:
+            continue
+        H = v[h]
+        ie = next((i for i, c in enumerate(H) if re.match(r"^\s*ean\s*$", str(c), re.I)), None)
+        is_ = next(i for i, c in enumerate(H) if re.search("new listing created status", str(c), re.I))
+        ia = next((i for i, c in enumerate(H) if re.match(r"^\s*asin\s*$", str(c), re.I)), None)
+        for r in v[h + 1:]:
+            if len(r) <= is_ or not OLD_GR_OURS.match(r[is_].strip()):
+                continue
+            if ie is not None and len(r) > ie and r[ie].strip():
+                e = r[ie].strip()
+                eans.add((e.zfill(13) if 8 < len(e) < 13 else e, mk))
+            if ia is not None and len(r) > ia and r[ia].strip():
+                asins.add((r[ia].strip(), mk))
+    return eans, asins
+
+
 def load_selling(svc):
     from gcp import BRAND_MATRIX_ID
     rows = svc.spreadsheets().values().get(spreadsheetId=BRAND_MATRIX_ID, range=f"'{SELLING_TAB}'!A2:E").execute().get("values", [])
@@ -295,6 +327,7 @@ def main():
     known_eans = {p["EAN"] for p in prods}
     reopenable = {(d["EAN"], d["Market"]) for d in decs if d["Reason"] in REOPEN_REASONS and d["Decision"] != "yes"}
     in_inbox = {(r.get("ASIN"), r.get("Signal market")) for r in inbox}
+    old_eans, old_asins = load_old_gr_ours(svc)
 
     today = dt.date.today().isoformat()
     new_rows, skipped = [], collections.Counter()
@@ -332,6 +365,9 @@ def main():
                 continue
             if mk in cat.live_asin.get(asin, ()) or any(mk in cat.live.get(e, ()) for e in eans):
                 skipped["already selling on this market (same EAN/ASIN)"] += 1
+                continue
+            if (asin, mk) in old_asins or any((e, mk) in old_eans for e in eans):
+                skipped["our listing (old GR table: created / in catalog)"] += 1
                 continue
             same = cat.same_product(brand, p.get("title") or "", exclude=eans)
             if same and mk in cat.live.get(same, ()):
