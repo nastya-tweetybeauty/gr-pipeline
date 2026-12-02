@@ -398,6 +398,9 @@ def main():
                 checks.append("no EAN in Keepa")
             if len(eans) > 1:
                 checks.append(f"{len(eans)} EAN")
+            st_ = p.get("stats") or {}
+            if ((st_.get("current") or [0])[0] or 0) > 0 or st_.get("buyBoxIsAmazon"):
+                checks.append("Amazon sells")
             new_rows.append([today, src, detail, ean, asin, brand, (p.get("title") or "")[:200], mk,
                              " · ".join(sig), "; ".join(checks), "", ""])
             in_inbox.add((asin, mk))

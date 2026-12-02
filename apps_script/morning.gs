@@ -283,6 +283,7 @@ function runKeepa_() {
       const checks = sameNote ? [sameNote] : [];
       if (!ean) checks.push('no EAN in Keepa');
       if (eans.length > 1) checks.push(eans.length + ' EAN');
+      if ((cur[0] || 0) > 0 || (p.stats && p.stats.buyBoxIsAmazon)) checks.push('Amazon sells');
       added.push([today, src, detail, ean, asin, brand, title.slice(0, 200), mk, sig.join(' · '), checks.join('; '), '', '']);
       inInbox.add(asin + '|' + mk);
     });
@@ -465,6 +466,7 @@ function runUngated_() {
       const checks = [];
       if (same && cat.live[same]) checks.push('same product as EAN ' + same + ', live in ' + [...cat.live[same]].sort().join('/'));
       if (!ean) checks.push('no EAN in Keepa');
+      if ((cur[0] || 0) > 0 || (p.stats && p.stats.buyBoxIsAmazon)) checks.push('Amazon sells');
       added.push([today, UNGATED, names[b] + ' ungated in ' + mk + ' (matrix ' + today + ')', ean, asin, brand,
                   title.slice(0, 200), mk, sig.join(' · '), checks.join('; '), '', '']);
       inInbox.add(asin + '|' + mk);

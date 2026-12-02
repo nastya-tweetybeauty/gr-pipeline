@@ -34,6 +34,14 @@ def metrics(p, mk):
             "Rank drops 30d": drops if drops is not None and drops >= 0 else ""}
 
 
+def amazon_sells(p):
+    """Amazon itself has an offer now (current Amazon price) or holds the Buy Box (Nastya 2026-12-03:
+    approvals on ungated brands turned out to be Amazon-sold listings)."""
+    st = p.get("stats") or {}
+    cur = st.get("current") or []
+    return bool((cur and cur[0] and cur[0] > 0) or st.get("buyBoxIsAmazon"))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scope", default="both", choices=["due", "pending", "both", "backlog"])
@@ -87,8 +95,10 @@ def main():
             if p and p.get("title"):
                 upd = metrics(p, mk)
                 upd["ASIN"] = x["ASIN"] or p["asin"]
-                upd["Keepa checked"] = today
+                upd["Keepa checked"] = today + (" · AMAZON SELLS" if amazon_sells(p) else "")
                 found["listing found"] += 1
+                if amazon_sells(p):
+                    found["Amazon sells"] += 1
             else:
                 upd = {"Keepa checked": f"{today}: no listing on Amazon {mk}"}
                 found["no listing"] += 1

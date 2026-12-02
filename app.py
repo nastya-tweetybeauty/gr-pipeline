@@ -166,6 +166,8 @@ def suggest(ean, mk, d, brand):
         return ":red[●]", f"brand: {st_}", "Gated"
     if "no listing" in (d.get("Keepa checked") or ""):
         return ":orange[●]", "no listing on Amazon (Keepa " + d["Keepa checked"][:10] + ")", "No listing"
+    if "AMAZON SELLS" in (d.get("Keepa checked") or ""):
+        return ":red[●]", "Amazon itself sells this listing (Keepa " + d["Keepa checked"][:10] + ")", "Amazon sells"
     if not d.get("ASIN"):
         return ":orange[●]", "no listing", "No listing"
     if d.get("ROI") and d.get("Min ROI"):
