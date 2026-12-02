@@ -72,8 +72,17 @@ def load_blocked_us():
     return out
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def load_photos():
+    try:
+        return g.read_all(("Photos",))["Photos"]["rows"]
+    except Exception:
+        return []
+
+
 def refresh():
     load.clear()
+    load_photos.clear()
     st.rerun()
 
 
@@ -768,6 +777,7 @@ PAGES = {
     "restock": ("Restock", sum(1 for d in restock if d.get("Listing status") == "In catalog")),
     "backlog": ("Approved backlog", len(backlog)),
     "search": ("Search", ""),
+    "photos": ("Photos", sum(1 for r in load_photos() if r.get("Verdict") == "Fix")),
     **({"studio": ("Listing Studio", "")} if LS_URL else {}),
 }
 with st.sidebar:
@@ -988,6 +998,44 @@ elif page == "studio":
     st.caption("If the frame below stays blank or asks to sign in, your browser is blocking Google sign-in inside "
                "another site — use “Open in a new tab”.")
     components.iframe(target, height=1400, scrolling=True)
+
+elif page == "photos":
+    rows_all = load_photos()
+    checked = max((r.get("Checked", "") for r in rows_all), default="")
+    page_title("Photos", f"Top 20 listings by profit (last 30 days, SellerSnap) per market — does the listing show the bottle on "
+                         f"its own and a lifestyle shot? Fix = 1–2 photos or the bottle only next to its box · Improve = bottle "
+                         f"is there, no lifestyle. Checked {checked or '—'}.")
+    f1, f2, f3 = st.columns([1.2, 2.2, 2.6])
+    mk_f = f1.selectbox("Market", ["All"] + g.MARKETS, key="ph_mk")
+    vf = f2.multiselect("Verdict", ["Fix", "Improve", "OK"], default=["Fix", "Improve"], key="ph_v")
+    only_up = f3.toggle("Only with upgraded photos in Drive", value=False, key="ph_up")
+    rows = [r for r in rows_all if (mk_f == "All" or r["Market"] == mk_f) and r.get("Verdict") in vf
+            and (not only_up or r.get("Upgraded photos"))]
+    rows.sort(key=lambda r: ({"Fix": 0, "Improve": 1, "OK": 2}.get(r.get("Verdict"), 3), -(_num(r.get("Profit 30d")) or 0)))
+    cnt = {v: sum(1 for r in rows_all if r.get("Verdict") == v and (mk_f == "All" or r["Market"] == mk_f)) for v in ("Fix", "Improve", "OK")}
+    st.markdown(f'<div class="gr-sub" style="margin:.2rem 0 .4rem">Fix {cnt["Fix"]} · Improve {cnt["Improve"]} · OK {cnt["OK"]} — '
+                'listings with “in Drive” already have Nastya\'s upgraded photos waiting in the Upgraded photos folder.</div>',
+                unsafe_allow_html=True)
+    for r in rows:
+        mk, imgs = r["Market"], [i for i in (r.get("Images") or "").split(",") if i]
+        thumbs = "".join(f'<img src="https://m.media-amazon.com/images/I/{_html.escape(i.replace(".jpg", "._SL120_.jpg"))}" '
+                         f'style="height:72px;margin:0 6px 6px 0;background:#fff;border-radius:2px">' for i in imgs)
+        link = f"https://www.amazon.{g.AMAZON_TLD.get(mk, 'com')}/dp/{r['ASIN']}"
+        with st.container(border=True):
+            st.markdown(
+                f'<div class="gr-top"><span class="gr-brandline">{_html.escape(r.get("Brand", ""))}</span>'
+                f'<span class="gr-pill">{mk} #{r.get("Rank")}</span><span class="gr-src">{_html.escape(r.get("Verdict", ""))}</span>'
+                f'<a class="gr-keepa" href="{link}" target="_blank">Amazon ↗</a></div>'
+                f'<div class="gr-pname">{_html.escape(r.get("Title", ""))}</div>'
+                f'<div class="gr-stats">{_stat("Profit 30d", r.get("Profit 30d"), "money")}{_stat("Units", r.get("Units 30d"))}'
+                f'{_stat("Photos", r.get("Photos"))}'
+                + _stat("Bottle alone", r.get("Bottle alone"), "good" if r.get("Bottle alone") == "yes" else "bad")
+                + _stat("Lifestyle", r.get("Lifestyle"), "good" if r.get("Lifestyle") == "yes" else "bad")
+                + _stat("Upgraded photos", r.get("Upgraded photos"), "good")
+                + _stat("ASIN", r.get("ASIN"), "mono") + "</div>"
+                + f'<div style="margin-top:.6rem">{thumbs}</div>'
+                + (f'<div class="gr-note">{_html.escape(r["Note"])}</div>' if r.get("Note") else ""),
+                unsafe_allow_html=True)
 
 elif page == "search":
     page_title("Search", "Any product by EAN, ASIN, brand or name — whatever state its decisions are in.")
