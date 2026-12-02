@@ -52,6 +52,26 @@ def load():
     return g.read_all()
 
 
+# AMZ US blocked stock list (ops, weekly tab «Blocked_stock_current»): EANs Amazon US won't let us sell/ship
+BLOCKED_SHEET = "142xP5smUOHQXMk8-8QrsgXV-1iHp7xcssnMIS-6WQ4k"
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_blocked_us():
+    try:
+        v = g.svc().spreadsheets().values().get(spreadsheetId=BLOCKED_SHEET, range="'Blocked_stock_current'!A3:G400").execute().get("values", [])
+    except Exception:
+        return {}
+    head = [h.strip().lower() for h in (v[0] if v else [])]
+    ie, ir = (head.index("barcode") if "barcode" in head else 0), (head.index("block reason") if "block reason" in head else 5)
+    out = {}
+    for r in v[1:]:
+        e = (r[ie] if len(r) > ie else "").strip()
+        if e:
+            out[e.zfill(13) if 8 < len(e) < 13 else e] = (r[ir] if len(r) > ir else "").strip() or "blocked"
+    return out
+
+
 def refresh():
     load.clear()
     st.rerun()
@@ -102,6 +122,7 @@ if "auto_checked" not in st.session_state:
         data = load()
 
 P, O, D, B, I, S = (data[t] for t in ("Products", "Offers", "Decisions", "Brands", "Inbox", "Settings"))
+BLOCKED_US = load_blocked_us()
 prod_by_ean = {p["EAN"]: p for p in P["rows"]}
 offers_by_ean = {}
 for o in O["rows"]:
@@ -129,6 +150,8 @@ def brand_status(brand, mk):
 
 
 def suggest(ean, mk, d, brand):
+    if mk == "US" and ean in BLOCKED_US:
+        return ":red[●]", f"blocked on AMZ US (blocked stock list): {BLOCKED_US[ean]}", "Gated"
     st_ = brand_status(brand, mk)
     if ("gated" in st_ and not st_.startswith(("ok", "ungated"))) or st_ in ("ba - need approve to sell", "gs 1 issue"):
         return ":red[●]", f"brand: {st_}", "Gated"
@@ -150,8 +173,13 @@ def suggest(ean, mk, d, brand):
 
 
 # ───────────────────────── действия ─────────────────────────
-def triage(row, decision):
-    g.update_cells("Inbox", I["head"], row["_row"], {"Triage": decision})
+SKIP_REASONS = ["Low sales", "Low ROI / price", "Brand gated / problematic", "Amazon sells", "Tester / mini / sample",
+                "Not our category", "Already in catalog", "Batteries / hazmat", "Duplicate / wrong match", "Other"]
+
+
+def triage(row, decision, why=""):
+    head = g.ensure_cols("Inbox", I["head"], ["Skip reason"]) if why else I["head"]
+    g.update_cells("Inbox", head, row["_row"], {"Triage": decision, **({"Skip reason": why} if why else {})})
     if decision != "research":
         return
     ean, mk, asin = row["EAN"], row["Signal market"], row["ASIN"]
@@ -416,14 +444,19 @@ CHELSEA = """
 :root{ --ink:#000; --text:#F4EFE9; --mist:#D9D4CE; --mist-2:#8E8A85; --mint:#F4EFE9; --mint-lo:rgba(244,239,233,.08);
   --mint-mid:rgba(244,239,233,.38); --line:rgba(244,239,233,.12); --line-hi:rgba(244,239,233,.24); --good:#9DBF95; --red:#E2877C;
   --sans:'Inter','Helvetica Neue',Helvetica,Arial,sans-serif; --mono:'Inter','Helvetica Neue',Arial,sans-serif; }
-.stApp{
-  background:
-    linear-gradient(180deg, rgba(0,0,0,.10) 0%, rgba(0,0,0,.15) 28vh, rgba(0,0,0,.78) 46vh, #000 58vh, #000 100%) center top / 100% 160vh no-repeat,
-    url('app/static/koi.jpg') center top / 100% auto no-repeat,
-    #000 !important;
-  background-attachment: scroll !important;
+.stApp{ background: #000 !important; }
+/* koi hero: softly blurred so the fish don't pull the eye; fades into black before the list */
+.stApp::before{
+  display:block; content:""; position:absolute; top:-12px; left:-12px; right:-12px; height: calc(62vh + 24px);
+  background: url('app/static/koi.jpg') center top / cover no-repeat;
+  filter: blur(5px) brightness(.9); z-index: 0; pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 40%, transparent 100%);
+          mask-image: linear-gradient(180deg, #000 0%, #000 40%, transparent 100%);
 }
-.stApp::before{ display:none; }
+.stApp::after{
+  content:""; position:absolute; top:0; left:0; right:0; height: 62vh; z-index: 0; pointer-events:none;
+  background: linear-gradient(180deg, rgba(0,0,0,.15) 0%, rgba(0,0,0,.2) 30vh, rgba(0,0,0,.8) 50vh, #000 62vh);
+}
 .block-container{ padding-top: 30vh !important; max-width: 1240px; }
 [data-testid="stSidebar"]{ background:#000 !important; backdrop-filter:none; border-right:1px solid var(--line); }
 
@@ -521,6 +554,8 @@ def inbox_card_html(r):
             else f"https://www.amazon.{g.AMAZON_TLD.get(mk, 'com')}/dp/{r['ASIN']}")
     src = SOURCE_LABEL.get(r["Source"], r["Source"])
     note = f'<div class="gr-note">{_html.escape(r["Auto check"])}</div>' if r.get("Auto check") else ""
+    if mk == "US" and r.get("EAN") in BLOCKED_US:
+        note += f'<div class="gr-note">blocked on AMZ US: {_html.escape(BLOCKED_US[r["EAN"]])}</div>'
     return (f'<div class="gr-top"><span class="gr-brandline">{_html.escape(r.get("Brand", ""))}</span>'
             f'<span class="gr-pill">{_html.escape(mk)}</span><span class="gr-src">{_html.escape(src)}</span>'
             f'<a class="gr-keepa" href="{link}" target="_blank">{"Keepa" if mk in g.KEEPA_DOMAIN else "Amazon"} ↗</a></div>'
@@ -778,9 +813,11 @@ if page == "inbox":
                 with st.spinner("Pulling Keepa figures and ROI…"):
                     enrich_ean(r["EAN"])
                 refresh()
-            if c[2].button("Skip", key=f"in_s_{r['_row']}", use_container_width=True):
-                triage(r, "skip")
-                refresh()
+            with c[2].popover("Skip", use_container_width=True):
+                for why in SKIP_REASONS:
+                    if st.button(why, key=f"in_s_{r['_row']}_{why}", use_container_width=True):
+                        triage(r, "skip", why)
+                        refresh()
 
 elif page == "pending":
     page_title("Pending decisions", '<span class="dot-red">●</span> brand gated &nbsp; <span class="dot-peach">●</span> no listing or no supplier '
@@ -879,7 +916,9 @@ elif page == "restock":
                 + _stat("ROI", d.get("ROI"), "good" if (roi is not None and thr is not None and roi >= thr) else "bad")
                 + _stat("Max buy", d.get("Max Buy Price"))
                 + _stat("Best supplier", f"€{bo[0]:.2f} · {bo[1]}" if bo else "", "money")
-                + _stat("EAN", ean, "mono") + "</div>",
+                + _stat("EAN", ean, "mono") + "</div>"
+                + (f'<div class="gr-note">blocked on AMZ US: {_html.escape(BLOCKED_US[ean])} — don\'t buy for US</div>'
+                   if mk == "US" and ean in BLOCKED_US else ""),
                 unsafe_allow_html=True)
             if d.get("Listing status") == "In catalog" and c[1].button("Ordered", key=f"rs_o_{d['_row']}", type="primary", use_container_width=True):
                 set_listing_status(d, "Ordered")
