@@ -527,7 +527,7 @@ if _theme != "classic":            # Chelsea is the default since 2026-11-30; ?t
 
 SOURCE_LABEL = {"Keepa: new ASIN": "Keepa · new ASIN", "Reopened": "Reopened", "Supplier: new releases": "Supplier · new",
                 "Keepa: brand": "Keepa · brand watch", "Competitor: storefront": "Competitor storefront",
-                "Brand announcement": "Brand launch", "Old GR table": "Old GR table"}
+                "Brand announcement": "Brand launch", "Old GR table": "Old GR table", "Brand ungated": "Brand ungated"}
 
 
 import html as _html

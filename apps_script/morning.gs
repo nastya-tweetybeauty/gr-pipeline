@@ -6,6 +6,10 @@
  *      (ss_<MKT>_last30days_*.csv = every live listing of all our accounts per market).
  *   1. Keepa: Fragrance listings (US / CA / UK) created in the last 30 days that now sell → Inbox (new ones only)
  *      (same rules as sources/keepa_new_asins.py, incl. catalog checks).
+ *   1b. Brand ungated (2026-12-02): brand×market that became allowed in the Brand Approval Matrix since yesterday →
+ *      its «no / Gated» decisions are reopened (→ Pending) and its current Beauty listings on Amazon (US/CA/UK,
+ *      BSR ≤ MAX_BSR, incl. sets) that we don't have yet go to the Inbox as «Brand ungated».
+ *      Yesterday's allowed set is kept in the hidden tab «_brand_ok»; the first run only saves it.
  *   2. Digest to Slack DM (or email if no Slack token): new items, inbox to triage,
  *      rechecks due today, pending decisions + link.
  *
@@ -63,6 +67,9 @@ const REOPEN_REASONS = ['No listing', 'Foreign-market ASIN'];
 const INBOX_HEADER = ['Date', 'Source', 'Source detail', 'EAN', 'ASIN', 'Brand', 'Product', 'Signal market',
   'Signal', 'Auto check', 'Triage', 'Comment'];
 const OZ_ML = 29.5735;
+const UNGATED = 'Brand ungated';
+const BEAUTY_ROOT = { US: '3760911', CA: '6205124011', UK: '117332031' };   // Keepa root category «Beauty»
+const UNGATED_MAX_PER_BRAND = 300;
 
 
 // ───────────────────────── entry points ─────────────────────────
@@ -78,12 +85,19 @@ function morningRun() {
   } catch (e) {
     Logger.log('Brands refresh failed: ' + e);
   }
+  let ung;
+  try {
+    ung = runUngated_();
+  } catch (e) {
+    ung = { error: String(e && e.message || e) };
+  }
   try {
     res = runKeepa_();
   } catch (e) {
     res = { error: String(e && e.stack || e), added: [], skipped: {} };
   }
   res.catalog = cat;
+  res.ungated = ung;
   sendDigest_(res);
 }
 
@@ -323,6 +337,130 @@ function keepa_(path, params, key) {
 }
 
 
+// ───────────────────────── brand ungated ─────────────────────────
+function runUngated_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const today = todayStr_();
+  const matrix = loadMatrix_();
+
+  // brand display names (Keepa brand filter wants the name, the matrix keys are normalised)
+  const names = {};
+  [CFG.SELLING_TAB, CFG.MATRIX_TAB].forEach(tab => {
+    const sh = SpreadsheetApp.openById(CFG.BRAND_MATRIX_ID).getSheetByName(tab);
+    sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 1).getDisplayValues().forEach(r => {
+      const n = String(r[0] || '').trim();
+      if (n && !names[normBrand_(n)]) names[normBrand_(n)] = n;
+    });
+  });
+  const nowOk = new Set();
+  Object.keys(names).forEach(b => CFG.MATRIX_MARKETS.forEach(mk => {
+    if (brandCheck_(names[b], mk, matrix).ok) nowOk.add(b + '|' + mk);
+  }));
+
+  // yesterday's snapshot
+  let snap = ss.getSheetByName('_brand_ok');
+  const first = !snap;
+  if (!snap) { snap = ss.insertSheet('_brand_ok'); snap.hideSheet(); }
+  const prev = new Set(first ? [] : snap.getDataRange().getDisplayValues().slice(1).map(r => r[0]).filter(String));
+  const saveSnap = () => {
+    snap.clearContents();
+    const rows = [['brand|market (allowed in the matrix)']].concat([...nowOk].sort().map(k => [k]));
+    snap.getRange(1, 1, rows.length, 1).setNumberFormat('@').setValues(rows);
+  };
+  if (first || prev.size === 0) { saveSnap(); return { note: 'first run — saved today\'s matrix, changes are tracked from tomorrow' }; }
+
+  const newly = [...nowOk].filter(k => !prev.has(k));
+  if (!newly.length) { saveSnap(); return { newly: [], reopened: 0, added: 0 }; }
+  const newlySet = new Set(newly);
+
+  // 1) reopen «no / Gated» decisions of these brand×market
+  const prods = readTab_(ss, 'Products');
+  const brandOf = {};
+  prods.rows.forEach(p => { brandOf[String(p.EAN)] = normBrand_(p.Brand); });
+  const decs = readTab_(ss, 'Decisions');
+  const dSh = ss.getSheetByName('Decisions');
+  const col = h => decs.head.indexOf(h) + 1;
+  let reopened = 0;
+  decs.rows.forEach(d => {
+    if (d.Decision !== 'no' || d.Reason !== 'Gated' || d.Show !== 'yes') return;
+    if (!newlySet.has(brandOf[String(d.EAN)] + '|' + d.Market)) return;
+    const upd = { 'Decision': '', 'Reason': '', 'Reopen trigger': '', 'Recheck on': '',
+                  'Comment': (d.Comment ? d.Comment + '\n' : '') + today + ': reopened — brand ungated in the matrix (' + d.Market + ')' };
+    Object.keys(upd).forEach(h => { if (col(h) > 0) dSh.getRange(d._row, col(h)).setNumberFormat('@').setValue(upd[h]); });
+    reopened++;
+  });
+
+  // 2) current Beauty listings of these brands on US / CA / UK → Inbox
+  const key = PropertiesService.getScriptProperties().getProperty('KEEPA_API_KEY');
+  const inbox = readTab_(ss, 'Inbox');
+  const cat = buildCatalog_(readTab_(ss, 'Catalog').rows, prods.rows);
+  const knownAsins = new Set(), knownEans = new Set(prods.rows.map(p => String(p.EAN)));
+  prods.rows.forEach(p => { if (p.ASIN) knownAsins.add(String(p.ASIN)); if (p['ASIN 2']) knownAsins.add(String(p['ASIN 2'])); });
+  decs.rows.forEach(d => { if (d.ASIN) knownAsins.add(String(d.ASIN)); });
+  const inInbox = new Set(inbox.rows.map(r => r.ASIN + '|' + r['Signal market']));
+  const added = [];
+  newly.forEach(k => {
+    const [b, mk] = k.split('|');
+    const m = CFG.MARKETS.find(x => x.label === mk);
+    if (!m || !key || CFG.EXCLUDED_BRANDS.indexOf(b) >= 0) return;          // AU: not in Keepa
+    const sel = { brand: [names[b]], rootCategory: [BEAUTY_ROOT[mk]], current_SALES_gte: 1, current_SALES_lte: CFG.MAX_BSR,
+                  sort: [['current_SALES', 'asc']], perPage: 100, page: 0 };
+    let asins = [];
+    for (let page = 0; page < Math.ceil(UNGATED_MAX_PER_BRAND / 100); page++) {
+      sel.page = page;
+      const d = keepa_('query', { domain: m.domain, selection: JSON.stringify(sel) }, key);
+      asins = asins.concat(d.asinList || []);
+      if ((d.asinList || []).length < 100) break;
+    }
+    products_(m, asins, key).forEach(p => {
+      const asin = p.asin, title = String(p.title || ''), brand = String(p.brand || names[b]);
+      const eans = (p.eanList || []).map(normEan_).filter(Boolean), ean = eans[0] || '';
+      if (inInbox.has(asin + '|' + mk) || knownAsins.has(asin) || eans.some(e => knownEans.has(e))) return;
+      if (isMini_(title)) return;
+      if ((cat.liveAsin[asin] && cat.liveAsin[asin].has(mk)) || eans.some(e => cat.live[e] && cat.live[e].has(mk))) return;
+      const same = cat.sameProduct(brand, title, eans);
+      if (same && cat.live[same] && cat.live[same].has(mk)) return;
+      const cur = (p.stats && p.stats.current) || [];
+      const bsr = cur[3] > 0 ? cur[3] : null, offers = cur[11] > 0 ? cur[11] : null;
+      const bb = cur[18] > 0 ? cur[18] / 100 : (cur[1] > 0 ? cur[1] / 100 : null);
+      const sig = [bsr ? 'BSR ' + bsr.toLocaleString('en-US').replace(/,/g, ' ') : 'BSR —'];
+      const drops = p.stats ? p.stats.salesRankDrops30 : null;
+      if (drops !== null && drops !== undefined && drops >= 0) sig.push(drops + ' rank drops/30d');
+      if (offers) sig.push(offers + (offers === 1 ? ' offer' : ' offers'));
+      if (bb) sig.push('BB ' + m.cur + bb.toFixed(2));
+      const checks = [];
+      if (same && cat.live[same]) checks.push('same product as EAN ' + same + ', live in ' + [...cat.live[same]].sort().join('/'));
+      if (!ean) checks.push('no EAN in Keepa');
+      added.push([today, UNGATED, names[b] + ' ungated in ' + mk + ' (matrix ' + today + ')', ean, asin, brand,
+                  title.slice(0, 200), mk, sig.join(' · '), checks.join('; '), '', '']);
+      inInbox.add(asin + '|' + mk);
+    });
+  });
+  if (added.length) {
+    const sh = ss.getSheetByName('Inbox');
+    const rng = sh.getRange(sh.getLastRow() + 1, 1, added.length, INBOX_HEADER.length);
+    rng.setNumberFormat('@');
+    rng.setValues(added);
+  }
+
+  // Sources row
+  const sources = readTab_(ss, 'Sources'), sSh = ss.getSheetByName('Sources');
+  let srow = sources.rows.find(r => r.Source === UNGATED);
+  if (!srow) {
+    const rec = {}; rec['Source'] = UNGATED; rec['Type'] = 'Brand Approval Matrix + Keepa';
+    rec['How it works'] = 'Brand becomes allowed in the matrix → its Gated decisions reopen, its Beauty listings (BSR ≤ ' + CFG.MAX_BSR + ') go to Inbox';
+    rec['Frequency'] = 'daily'; rec['Script'] = 'apps_script/morning.gs';
+    sSh.appendRow(sources.head.map(h => rec[h] || ''));
+    srow = { _row: sSh.getLastRow() };
+  }
+  const l = sources.head.indexOf('Last run') + 1;
+  if (l > 0) sSh.getRange(srow._row, l).setNumberFormat('@').setValue(today + ' · ' + newly.length + ' brand×market · reopened ' + reopened + ' · +' + added.length);
+
+  saveSnap();
+  return { newly: newly.map(k => { const [b, mk] = k.split('|'); return names[b] + ' ' + mk; }), reopened: reopened, added: added.length };
+}
+
+
 // ───────────────────────── digest ─────────────────────────
 function sendDigest_(res) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -347,6 +485,13 @@ function sendDigest_(res) {
     lines.push('🆕 New in Inbox: *' + res.added.length + '* (Keepa checked last ' + res.days + ' days; new listings ' + pm + ')');
     res.added.slice(0, 10).forEach(a => lines.push('   • ' + a[7] + ' · ' + a[5] + ' — ' + a[6].slice(0, 70) + ' · ' + a[8]));
     if (res.added.length > 10) lines.push('   …and ' + (res.added.length - 10) + ' more');
+  }
+  const u = res.ungated || {};
+  if (u.error) lines.push('⚠️ Brand ungated check failed: ' + u.error);
+  else if (u.note) lines.push('🔓 Brand ungated: ' + u.note);
+  else if (u.newly && u.newly.length) {
+    lines.push('🔓 Brands ungated in the matrix: *' + u.newly.join(', ') + '* → reopened ' + u.reopened +
+               ' decisions, ' + u.added + ' listings to Inbox');
   }
   lines.push('📥 Inbox to triage: *' + toTriage + '*');
   lines.push('🔁 Rechecks due: *' + due + '*');
